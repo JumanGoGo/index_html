@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Simulador de Presupuesto</title>
+
+  <!-- Tipografía Inter (si no carga, se usa la fuente del sistema) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!--
+  ===========================================================================
+   MAPA DE TEMAS (ver README.md; usa Ctrl+F y busca la etiqueta, ej. "[TEMA 3]")
+  ---------------------------------------------------------------------------
+   [TEMA 1] Variables en :root ........ CSS  -> bloque :root
+   [TEMA 2] Flexbox ................... CSS  -> header, .formulario, .filtros, .movimiento
+   [TEMA 3] CSS Grid .................. CSS  -> .resumen, .layout
+   [TEMA 4] .map() .................... JS   -> renderHistorial()
+   [TEMA 5] .filter() ................. JS   -> obtenerFiltrados() y eliminarMovimiento()
+   [TEMA 6] .reduce() ................. JS   -> calcularTotales()
+   [TEMA 7] Validación sin alert() .... JS   -> validarFormulario() + HTML <small class="error">
+   [TEMA 8] localStorage con JSON ..... JS   -> cargarMovimientos() y guardarMovimientos()
+
+   EXTRAS DE DISEÑO
+   [EXTRA] Glassmorphism .............. CSS  -> .glass
+   [EXTRA] Animaciones ................ CSS  -> @keyframes  /  JS -> animarNumero()
+  ===========================================================================
+  -->
+
+  <style>
+    /* =====================================================================
+       [TEMA 1] VARIABLES EN :root  (Custom Properties de CSS)
+       ---------------------------------------------------------------------
+       :root representa el elemento <html>. Las variables declaradas aquí
+       (--nombre: valor) son GLOBALES: cualquier selector puede leerlas con
+       var(--nombre). Si cambias un color aquí, cambia en toda la página.
+       ===================================================================== */
+    :root {
+      /* Paleta sobria: neutros fríos + acentos apagados */
+      --color-fondo: #eef0f3;
+      --color-texto: #1f2933;
+      --color-texto-suave: #6b7682;
+      --color-borde: rgba(31, 41, 51, 0.08);
+
+      --color-primario: #3f6f6a;       /* verde petróleo apagado */
+      --color-primario-suave: rgba(63, 111, 106, 0.12);
+      --color-ingreso: #4f8a6e;        /* salvia */
+      --color-gasto: #c06c5d;          /* terracota suave */
+      --color-saldo: #5a78a0;          /* azul pizarra */
+      --color-error: #b9574a;
+
+      /* Glassmorphism */
+      --glass-fondo: rgba(255, 255, 255, 0.55);
+      --glass-borde: rgba(255, 255, 255, 0.7);
+      --glass-blur: 18px;
+
+      /* Medidas y efectos */
+      --radio: 20px;
+      --radio-chico: 12px;
+      --espacio: 16px;
+      --sombra: 0 10px 30px rgba(31, 41, 51, 0.08);
+      --sombra-hover: 0 16px 40px rgba(31, 41, 51, 0.12);
+      --transicion: 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      --fuente: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--fuente);            /* uso de variable [TEMA 1] */
+      background: var(--color-fondo);
+      color: var(--color-texto);
+      line-height: 1.5;
+      min-height: 100vh;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* =====================================================================
+       [EXTRA] FONDO CON FORMAS DIFUSAS
+       ---------------------------------------------------------------------
+       El glassmorphism necesita algo de color detrás para que se note el
+       desenfoque. Tres círculos borrosos se mueven lentamente.
+       ===================================================================== */
+    .fondo { position: fixed; inset: 0; z-index: -1; overflow: hidden; }
+    .fondo span {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(70px);
+      opacity: 0.55;
+      animation: flotar 22s ease-in-out infinite alternate;
+    }
+    .fondo span:nth-child(1) { width: 420px; height: 420px; background: #b7cfc4; top: -120px; left: -80px; }
+    .fondo span:nth-child(2) { width: 380px; height: 380px; background: #c3cfe0; bottom: -120px; right: -60px; animation-delay: -7s; }
+    .fondo span:nth-child(3) { width: 300px; height: 300px; background: #e6d9c6; top: 40%; left: 45%; animation-delay: -14s; }
+
+    /* =====================================================================
+       [EXTRA] ANIMACIONES (@keyframes)
+       ---------------------------------------------------------------------
+       @keyframes define los pasos de una animación; luego se aplica con
+       la propiedad animation en el elemento que queremos animar.
+       ===================================================================== */
+    @keyframes flotar {
+      0%   { transform: translate(0, 0) scale(1); }
+      100% { transform: translate(60px, 40px) scale(1.15); }
+    }
+    @keyframes aparecer {               /* entrada de tarjetas al cargar */
+      from { opacity: 0; transform: translateY(18px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes entrar {                 /* nuevo movimiento en la lista */
+      from { opacity: 0; transform: translateX(-16px) scale(0.98); }
+      to   { opacity: 1; transform: none; }
+    }
+    @keyframes salir {                  /* movimiento eliminado */
+      to { opacity: 0; transform: translateX(30px); height: 0; padding-block: 0; margin-top: -8px; border-width: 0; }
+    }
+    @keyframes sacudir {                /* campo con error [TEMA 7] */
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-5px); }
+      40%, 80% { transform: translateX(5px); }
+    }
+
+    /* Respeta a usuarios que prefieren menos movimiento (accesibilidad) */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    /* =====================================================================
+       [EXTRA] GLASSMORPHISM
+       ---------------------------------------------------------------------
+       Efecto "vidrio esmerilado":
+        1. Fondo semitransparente (rgba con alfa < 1)
+        2. backdrop-filter: blur()  -> desenfoca lo que está DETRÁS
+        3. Borde claro y sutil + sombra suave
+       ===================================================================== */
+    .glass {
+      background: var(--glass-fondo);
+      backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+      border: 1px solid var(--glass-borde);
+      border-radius: var(--radio);
+      box-shadow: var(--sombra);
+    }
+
+    .tarjeta {
+      padding: calc(var(--espacio) * 1.5);
+      transition: transform var(--transicion), box-shadow var(--transicion);
+      animation: aparecer 0.7s var(--transicion) both;
+      animation-delay: calc(var(--i, 0) * 80ms);   /* entrada escalonada */
+    }
+
+    main {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: calc(var(--espacio) * 2) var(--espacio) calc(var(--espacio) * 3);
+    }
+
+    h2 {
+      font-size: 1rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      margin-bottom: calc(var(--espacio) * 1.25);
+    }
+
+    /* =====================================================================
+       [TEMA 2] FLEXBOX  — encabezado
+       ---------------------------------------------------------------------
+       display:flex acomoda a los hijos en UNA dimensión (fila o columna).
+       justify-content -> reparte en el eje principal (horizontal aquí).
+       align-items     -> alinea en el eje cruzado (vertical aquí).
+       flex-wrap       -> permite que bajen de línea en pantallas chicas.
+       ===================================================================== */
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--espacio);
+      position: sticky;
+      top: 12px;
+      z-index: 10;
+      max-width: 1120px;
+      margin: 12px auto 0;
+      padding: 14px 20px;
+      width: calc(100% - 2 * var(--espacio));
+      animation: aparecer 0.6s var(--transicion) both;
+    }
+    .marca { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 40px; height: 40px;
+      display: grid; place-items: center;
+      border-radius: var(--radio-chico);
+      background: var(--color-primario);
+      color: #fff; font-weight: 700;
+      transition: background var(--transicion);
+    }
+    header h1 { font-size: 1.05rem; font-weight: 600; letter-spacing: -0.02em; }
+    header p  { color: var(--color-texto-suave); font-size: 0.82rem; }
+
+    /* =====================================================================
+       [TEMA 3] CSS GRID — tarjetas de resumen
+       ---------------------------------------------------------------------
+       display:grid acomoda en DOS dimensiones (filas y columnas).
+       repeat(auto-fit, minmax(220px, 1fr)) crea tantas columnas como
+       quepan, cada una de mínimo 220px; así es responsivo sin media queries.
+       ===================================================================== */
+    .resumen {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: var(--espacio);
+      margin-bottom: calc(var(--espacio) * 1.5);
+    }
+
+    .resumen .tarjeta { position: relative; overflow: hidden; }
+    .resumen .tarjeta:hover { transform: translateY(-4px); box-shadow: var(--sombra-hover); }
+    .resumen .tarjeta::after {             /* barrita de color inferior */
+      content: "";
+      position: absolute; left: 24px; right: 24px; bottom: 0;
+      height: 3px; border-radius: 3px 3px 0 0;
+      background: var(--acento);
+      opacity: 0.8;
+    }
+    .resumen .ingresos { --acento: var(--color-ingreso); }
+    .resumen .gastos   { --acento: var(--color-gasto); }
+    .resumen .saldo    { --acento: var(--color-saldo); }
+
+    .resumen .titulo {
+      display: flex; align-items: center; gap: 8px;
+      color: var(--color-texto-suave); font-size: 0.82rem; font-weight: 500;
+    }
+    .resumen .punto {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--acento);
+    }
+    .resumen strong {
+      display: block;
+      margin-top: 8px;
+      font-size: 1.9rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+    }
+    .saldo.negativo strong { color: var(--color-gasto); }
+
+    /* =====================================================================
+       [TEMA 3] CSS GRID — layout principal (formulario | historial)
+       ---------------------------------------------------------------------
+       Dos columnas: la primera mide 1 fracción y la segunda 1.6 fracciones.
+       En pantallas chicas (media query) pasa a una sola columna.
+       ===================================================================== */
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 1.6fr;
+      gap: calc(var(--espacio) * 1.5);
+      align-items: start;
+    }
+    @media (max-width: 800px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+
+    /* =====================================================================
+       [TEMA 2] FLEXBOX — formulario en columna
+       ---------------------------------------------------------------------
+       flex-direction: column apila los campos uno debajo del otro.
+       ===================================================================== */
+    .formulario {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .campo { display: flex; flex-direction: column; gap: 6px; }
+    .campo label { font-size: 0.8rem; font-weight: 500; color: var(--color-texto-suave); }
+
+    input, select, button { font: inherit; color: inherit; }
+    input, select {
+      padding: 12px 14px;
+      border: 1px solid var(--color-borde);
+      border-radius: var(--radio-chico);
+      background: rgba(255, 255, 255, 0.7);
+      transition: border-color var(--transicion), box-shadow var(--transicion), background var(--transicion);
+    }
+    input:hover, select:hover { background: rgba(255, 255, 255, 0.9); }
+    input:focus, select:focus {
+      outline: none;
+      background: #fff;
+      border-color: var(--color-primario);
+      box-shadow: 0 0 0 4px var(--color-primario-suave);
+    }
+
+    /* Selector Ingreso/Gasto como "pastillas" (radio buttons estilizados) */
+    .selector-tipo { display: flex; gap: 8px; }
+    .selector-tipo label {
+      flex: 1;
+      display: flex; justify-content: center; align-items: center; gap: 6px;
+      padding: 11px; cursor: pointer;
+      border: 1px solid var(--color-borde);
+      border-radius: var(--radio-chico);
+      background: rgba(255, 255, 255, 0.6);
+      color: var(--color-texto);
+      font-size: 0.9rem;
+      transition: all var(--transicion);
+    }
+    .selector-tipo input { position: absolute; opacity: 0; pointer-events: none; }
+    .selector-tipo label:hover { background: #fff; }
+    .selector-tipo input:checked + label.op-ingreso { background: var(--color-ingreso); border-color: transparent; color: #fff; }
+    .selector-tipo input:checked + label.op-gasto   { background: var(--color-gasto);   border-color: transparent; color: #fff; }
+    .selector-tipo input:focus-visible + label { box-shadow: 0 0 0 4px var(--color-primario-suave); }
+
+    /* Estilos de la validación visual [TEMA 7] */
+    .campo.invalido input,
+    .campo.invalido select,
+    .campo.invalido .selector-tipo label { border-color: var(--color-error); background: rgba(185, 87, 74, 0.06); }
+    .campo.invalido { animation: sacudir 0.4s ease; }
+    .error {
+      color: var(--color-error); font-size: 0.76rem; min-height: 1.1em;
+      opacity: 0; transform: translateY(-4px);
+      transition: opacity var(--transicion), transform var(--transicion);
+    }
+    .campo.invalido .error { opacity: 1; transform: none; }
+
+    .mensaje-ok {
+      font-size: 0.85rem; min-height: 1.3em; color: var(--color-ingreso); text-align: center;
+      opacity: 0; transition: opacity var(--transicion);
+    }
+    .mensaje-ok.visible { opacity: 1; }
+
+    .btn {
+      padding: 12px 18px;
+      border: none;
+      border-radius: var(--radio-chico);
+      background: var(--color-primario);
+      color: #fff;
+      cursor: pointer;
+      font-weight: 600;
+      transition: transform var(--transicion), box-shadow var(--transicion), background var(--transicion);
+    }
+    .btn:hover  { transform: translateY(-2px); box-shadow: 0 8px 20px var(--color-primario-suave); }
+    .btn:active { transform: translateY(0) scale(0.98); }
+    .btn-fantasma {
+      background: transparent; color: var(--color-texto-suave);
+      border: 1px solid var(--color-borde); font-weight: 500; font-size: 0.85rem;
+    }
+    .btn-fantasma:hover { color: var(--color-gasto); border-color: var(--color-gasto); box-shadow: none; }
+    .btn-fantasma.confirmar { background: var(--color-gasto); color: #fff; border-color: transparent; }
+
+    /* =====================================================================
+       [TEMA 2] FLEXBOX — barra de filtros (control segmentado)
+       ---------------------------------------------------------------------
+       Botones en fila; flex-wrap los baja si no caben.
+       ===================================================================== */
+    .cabecera-historial {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 12px; margin-bottom: var(--espacio);
+    }
+    .cabecera-historial h2 { margin: 0; }
+    .filtros {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: rgba(31, 41, 51, 0.05);
+    }
+    .filtros button {
+      border: none; background: transparent; cursor: pointer;
+      padding: 7px 14px; border-radius: 999px;
+      font-size: 0.82rem; font-weight: 500; color: var(--color-texto-suave);
+      transition: all var(--transicion);
+    }
+    .filtros button:hover { color: var(--color-texto); }
+    .filtros button.activo {
+      background: #fff; color: var(--color-texto);
+      box-shadow: 0 2px 8px rgba(31, 41, 51, 0.08);
+    }
+
+    /* =====================================================================
+       [TEMA 2] FLEXBOX — cada fila del historial
+       ---------------------------------------------------------------------
+       La descripción crece (flex: 1) y el monto + botón quedan a la derecha.
+       ===================================================================== */
+    .historial {
+      list-style: none; display: flex; flex-direction: column; gap: 8px;
+      max-height: 460px; overflow-y: auto; padding-right: 4px;
+    }
+    .movimiento {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 14px;
+      border: 1px solid var(--color-borde);
+      border-radius: var(--radio-chico);
+      background: rgba(255, 255, 255, 0.55);
+      transition: background var(--transicion), transform var(--transicion);
+      overflow: hidden;
+    }
+    .movimiento:hover { background: rgba(255, 255, 255, 0.9); transform: translateX(3px); }
+    .movimiento.nuevo    { animation: entrar 0.5s var(--transicion); }
+    .movimiento.saliendo { animation: salir 0.35s ease forwards; }
+
+    .icono {
+      width: 36px; height: 36px; flex-shrink: 0;
+      display: grid; place-items: center;
+      border-radius: 10px; font-weight: 700;
+    }
+    .ingreso .icono { background: rgba(79, 138, 110, 0.14); color: var(--color-ingreso); }
+    .gasto   .icono { background: rgba(192, 108, 93, 0.14); color: var(--color-gasto); }
+
+    .movimiento .info   { flex: 1; min-width: 0; }
+    .movimiento .info strong { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .movimiento small   { color: var(--color-texto-suave); font-size: 0.78rem; }
+    .movimiento .monto  { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .movimiento.ingreso .monto { color: var(--color-ingreso); }
+    .movimiento.gasto   .monto { color: var(--color-gasto); }
+    .btn-eliminar {
+      width: 30px; height: 30px; border-radius: 8px;
+      border: none; background: transparent; cursor: pointer;
+      color: var(--color-texto-suave); opacity: 0;
+      transition: all var(--transicion);
+    }
+    .movimiento:hover .btn-eliminar, .btn-eliminar:focus-visible { opacity: 1; }
+    .btn-eliminar:hover { background: rgba(192, 108, 93, 0.12); color: var(--color-gasto); }
+    @media (hover: none) { .btn-eliminar { opacity: 1; } }   /* en celulares siempre visible */
+
+    .vacio {
+      color: var(--color-texto-suave); text-align: center;
+      padding: calc(var(--espacio) * 2.5) var(--espacio); font-size: 0.9rem;
+      border: 1px dashed var(--color-borde); border-radius: var(--radio-chico);
+    }
+
+    footer { text-align: center; color: var(--color-texto-suave); font-size: 0.78rem; padding-bottom: 24px; }
+  </style>
+</head>
+<body>
+
+  <!-- [EXTRA] Formas difusas de fondo para el efecto glass -->
+  <div class="fondo" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <!-- [TEMA 2] Flexbox: header usa display:flex
+       [EXTRA] Glassmorphism: clase .glass -->
+  <header class="glass">
+    <div class="marca">
+      <div class="logo">$</div>
+      <div>
+        <h1>Simulador de Presupuesto</h1>
+        <p>Tu historial se guarda en este navegador</p>
+      </div>
+    </div>
+    <button class="btn btn-fantasma" id="btnBorrarTodo" type="button">Borrar historial</button>
+  </header>
+
+  <main>
+    <!-- [TEMA 3] CSS Grid: tarjetas de resumen.
+         [TEMA 6] Los números de aquí los calcula .reduce() -->
+    <section class="resumen">
+      <article class="glass tarjeta ingresos" style="--i:1">
+        <span class="titulo"><span class="punto"></span>Ingresos</span>
+        <strong id="totalIngresos">$0.00</strong>
+      </article>
+      <article class="glass tarjeta gastos" style="--i:2">
+        <span class="titulo"><span class="punto"></span>Gastos</span>
+        <strong id="totalGastos">$0.00</strong>
+      </article>
+      <article class="glass tarjeta saldo" id="tarjetaSaldo" style="--i:3">
+        <span class="titulo"><span class="punto"></span>Saldo disponible</span>
+        <strong id="totalSaldo">$0.00</strong>
+      </article>
+    </section>
+
+    <!-- [TEMA 3] CSS Grid: layout de dos columnas -->
+    <div class="layout">
+
+      <!-- FORMULARIO -->
+      <section class="glass tarjeta" style="--i:4">
+        <h2>Nuevo movimiento</h2>
+
+        <!-- [TEMA 2] Flexbox en columna.
+             [TEMA 7] novalidate desactiva los globos nativos del navegador
+             para que NOSOTROS mostremos los errores dentro de la página. -->
+        <form id="formulario" class="formulario" novalidate>
+          <div class="campo">
+            <label>Tipo</label>
+            <div class="selector-tipo" id="selectorTipo">
+              <input type="radio" name="tipo" id="tipoIngreso" value="ingreso">
+              <label for="tipoIngreso" class="op-ingreso">↑ Ingreso</label>
+              <input type="radio" name="tipo" id="tipoGasto" value="gasto">
+              <label for="tipoGasto" class="op-gasto">↓ Gasto</label>
+            </div>
+            <!-- [TEMA 7] Aquí se escribe el mensaje de error (en vez de alert) -->
+            <small class="error" id="errorTipo"></small>
+          </div>
+
+          <div class="campo">
+            <label for="descripcion">Descripción</label>
+            <input type="text" id="descripcion" placeholder="Ej. Sueldo, Renta, Súper" autocomplete="off">
+            <small class="error" id="errorDescripcion"></small>
+          </div>
+
+          <div class="campo">
+            <label for="monto">Monto</label>
+            <input type="number" id="monto" placeholder="0.00" step="0.01" min="0" inputmode="decimal">
+            <small class="error" id="errorMonto"></small>
+          </div>
+
+          <div class="campo">
+            <label for="categoria">Categoría</label>
+            <select id="categoria">
+              <option value="General">General</option>
+              <option value="Sueldo">Sueldo</option>
+              <option value="Vivienda">Vivienda</option>
+              <option value="Comida">Comida</option>
+              <option value="Transporte">Transporte</option>
+              <option value="Entretenimiento">Entretenimiento</option>
+            </select>
+          </div>
+
+          <button class="btn" type="submit">Agregar movimiento</button>
+          <p class="mensaje-ok" id="mensajeOk" role="status"></p>
+        </form>
+      </section>
+
+      <!-- HISTORIAL -->
+      <section class="glass tarjeta" style="--i:5">
+        <div class="cabecera-historial">
+          <h2>Historial</h2>
+          <!-- [TEMA 2] Flexbox: botones de filtro.
+               [TEMA 5] Cada botón aplica .filter() sobre el arreglo -->
+          <div class="filtros" id="filtros">
+            <button class="activo" data-filtro="todos" type="button">Todos</button>
+            <button data-filtro="ingreso" type="button">Ingresos</button>
+            <button data-filtro="gasto" type="button">Gastos</button>
+          </div>
+        </div>
+
+        <!-- [TEMA 4] El contenido de esta lista lo genera .map()
+             [TEMA 8] Los datos vienen de localStorage -->
+        <ul class="historial" id="historial"></ul>
+      </section>
+    </div>
+
+  </main>
+
+  <footer>Proyecto Frontend I · HTML, CSS y JavaScript</footer>
+
+  <script>
+    // =======================================================================
+    // CONFIGURACIÓN Y ESTADO
+    // =======================================================================
+    const CLAVE_STORAGE = 'presupuesto_movimientos';
+    let filtroActual = 'todos';
+    let idRecienAgregado = null;   // para animar solo el movimiento nuevo
+
+    // Referencias al DOM
+    const formulario     = document.getElementById('formulario');
+    const inputDesc      = document.getElementById('descripcion');
+    const inputMonto     = document.getElementById('monto');
+    const selectorTipo   = document.getElementById('selectorTipo');
+    const selectCat      = document.getElementById('categoria');
+    const listaHistorial = document.getElementById('historial');
+    const mensajeOk      = document.getElementById('mensajeOk');
+
+    // Formato de moneda (pesos mexicanos)
+    const formatoMoneda = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+
+    // Evita que texto escrito por el usuario se interprete como HTML
+    function escaparHTML(texto) {
+      const div = document.createElement('div');
+      div.textContent = texto;
+      return div.innerHTML;
+    }
+
+    // Lee el tipo elegido en los radio buttons ('' si no hay ninguno)
+    function tipoSeleccionado() {
+      const marcado = document.querySelector('input[name="tipo"]:checked');
+      return marcado ? marcado.value : '';
+    }
+
+    // =======================================================================
+    // [TEMA 8] localStorage CON JSON
+    // -----------------------------------------------------------------------
+    // localStorage solo puede guardar CADENAS DE TEXTO.
+    //  - Para GUARDAR un arreglo/objeto: JSON.stringify(dato) -> texto
+    //  - Para LEERLO de vuelta:          JSON.parse(texto)    -> arreglo/objeto
+    // Si no hay nada guardado, getItem devuelve null y usamos [] por defecto.
+    // try/catch por si el texto guardado estuviera dañado.
+    // =======================================================================
+    function cargarMovimientos() {
+      try {
+        const texto = localStorage.getItem(CLAVE_STORAGE);   // lee texto
+        return texto ? JSON.parse(texto) : [];               // texto -> arreglo
+      } catch (error) {
+        return [];
+      }
+    }
+
+    function guardarMovimientos() {
+      const texto = JSON.stringify(movimientos);              // arreglo -> texto
+      localStorage.setItem(CLAVE_STORAGE, texto);             // guarda texto
+    }
+
+    // Estado principal: arreglo de objetos { id, descripcion, monto, tipo, categoria, fecha }
+    let movimientos = cargarMovimientos();
+
+    // =======================================================================
+    // [TEMA 7] VALIDACIÓN SIN alert()
+    // -----------------------------------------------------------------------
+    // En lugar de interrumpir al usuario con alert(), mostramos el error
+    // junto al campo: escribimos el texto en el <small class="error"> y
+    // agregamos la clase .invalido (borde rojo + animación "sacudir").
+    // Devuelve true si todo es válido, false si hay algún error.
+    // =======================================================================
+    function mostrarError(elemento, idError, mensaje) {
+      const campo = elemento.closest('.campo');
+      campo.classList.remove('invalido');
+      void campo.offsetWidth;            // reinicia la animación de sacudida
+      campo.classList.add('invalido');
+      document.getElementById(idError).textContent = mensaje;
+    }
+
+    function limpiarError(elemento, idError) {
+      elemento.closest('.campo').classList.remove('invalido');
+      document.getElementById(idError).textContent = '';
+    }
+
+    function validarFormulario() {
+      let esValido = true;
+      const descripcion = inputDesc.value.trim();
+      const monto = Number(inputMonto.value);
+
+      // Tipo: debe elegirse ingreso o gasto
+      if (tipoSeleccionado() === '') {
+        mostrarError(selectorTipo, 'errorTipo', 'Selecciona si es ingreso o gasto.');
+        esValido = false;
+      } else {
+        limpiarError(selectorTipo, 'errorTipo');
+      }
+
+      // Descripción: obligatoria y de al menos 3 caracteres
+      if (descripcion === '') {
+        mostrarError(inputDesc, 'errorDescripcion', 'La descripción es obligatoria.');
+        esValido = false;
+      } else if (descripcion.length < 3) {
+        mostrarError(inputDesc, 'errorDescripcion', 'Escribe al menos 3 caracteres.');
+        esValido = false;
+      } else {
+        limpiarError(inputDesc, 'errorDescripcion');
+      }
+
+      // Monto: obligatorio, numérico y mayor a cero
+      if (inputMonto.value.trim() === '') {
+        mostrarError(inputMonto, 'errorMonto', 'El monto es obligatorio.');
+        esValido = false;
+      } else if (isNaN(monto) || monto <= 0) {
+        mostrarError(inputMonto, 'errorMonto', 'El monto debe ser un número mayor a 0.');
+        esValido = false;
+      } else {
+        limpiarError(inputMonto, 'errorMonto');
+      }
+
+      return esValido;
+    }
+
+    // =======================================================================
+    // [EXTRA] ANIMACIÓN DE NÚMEROS
+    // -----------------------------------------------------------------------
+    // Cuenta desde el valor anterior hasta el nuevo usando
+    // requestAnimationFrame (unos 60 cuadros por segundo).
+    // =======================================================================
+    function animarNumero(elemento, valorFinal) {
+      const valorInicial = Number(elemento.dataset.valor || 0);
+      const duracion = 600;
+      const inicio = performance.now();
+      elemento.dataset.valor = valorFinal;
+
+      function paso(ahora) {
+        const progreso = Math.min((ahora - inicio) / duracion, 1);
+        const suavizado = 1 - Math.pow(1 - progreso, 3);        // ease-out
+        const actual = valorInicial + (valorFinal - valorInicial) * suavizado;
+        elemento.textContent = formatoMoneda.format(actual);
+        if (progreso < 1) requestAnimationFrame(paso);
+      }
+      requestAnimationFrame(paso);
+    }
+
+    // =======================================================================
+    // [TEMA 6] .reduce()
+    // -----------------------------------------------------------------------
+    // reduce recorre el arreglo y va ACUMULANDO un resultado.
+    //   arreglo.reduce((acumulador, elementoActual) => nuevoAcumulador, valorInicial)
+    // Aquí el valor inicial es { ingresos: 0, gastos: 0 } y en cada vuelta
+    // sumamos el monto en la propiedad que corresponde a su tipo.
+    // =======================================================================
+    function calcularTotales() {
+      const totales = movimientos.reduce((acumulador, mov) => {
+        if (mov.tipo === 'ingreso') {
+          acumulador.ingresos += mov.monto;
+        } else {
+          acumulador.gastos += mov.monto;
+        }
+        return acumulador;
+      }, { ingresos: 0, gastos: 0 });
+
+      const saldo = totales.ingresos - totales.gastos;
+
+      animarNumero(document.getElementById('totalIngresos'), totales.ingresos);
+      animarNumero(document.getElementById('totalGastos'), totales.gastos);
+      animarNumero(document.getElementById('totalSaldo'), saldo);
+      document.getElementById('tarjetaSaldo').classList.toggle('negativo', saldo < 0);
+    }
+
+    // =======================================================================
+    // [TEMA 5] .filter()
+    // -----------------------------------------------------------------------
+    // filter devuelve un arreglo NUEVO con los elementos cuya condición
+    // regresa true. No modifica el arreglo original.
+    // =======================================================================
+    function obtenerFiltrados() {
+      if (filtroActual === 'todos') return movimientos;
+      return movimientos.filter(mov => mov.tipo === filtroActual);
+    }
+
+    // [TEMA 5] .filter() también sirve para ELIMINAR:
+    // nos quedamos con todos los movimientos cuyo id NO es el que se borra.
+    function eliminarMovimiento(id) {
+      movimientos = movimientos.filter(mov => mov.id !== id);
+      guardarMovimientos();   // [TEMA 8] persistimos el cambio
+      actualizarPantalla();
+    }
+
+    // =======================================================================
+    // [TEMA 4] .map()
+    // -----------------------------------------------------------------------
+    // map transforma CADA elemento del arreglo en otra cosa y devuelve un
+    // arreglo nuevo del mismo tamaño. Aquí convertimos cada objeto
+    // movimiento en un string de HTML (<li>...</li>) y luego unimos todo
+    // con .join('') para insertarlo en la lista.
+    // =======================================================================
+    function renderHistorial() {
+      const lista = obtenerFiltrados();   // [TEMA 5] primero filtramos
+
+      if (lista.length === 0) {
+        listaHistorial.innerHTML = '<li class="vacio">Aún no hay movimientos aquí.<br>Agrega el primero desde el formulario.</li>';
+        return;
+      }
+
+      listaHistorial.innerHTML = lista
+        .slice().reverse()               // el más reciente arriba
+        .map(mov => `
+          <li class="movimiento ${mov.tipo} ${mov.id === idRecienAgregado ? 'nuevo' : ''}">
+            <span class="icono">${mov.tipo === 'ingreso' ? '↑' : '↓'}</span>
+            <div class="info">
+              <strong>${escaparHTML(mov.descripcion)}</strong>
+              <small>${escaparHTML(mov.categoria)} · ${mov.fecha}</small>
+            </div>
+            <span class="monto">${mov.tipo === 'ingreso' ? '+' : '−'} ${formatoMoneda.format(mov.monto)}</span>
+            <button class="btn-eliminar" data-id="${mov.id}" title="Eliminar" aria-label="Eliminar" type="button">✕</button>
+          </li>
+        `)
+        .join('');
+
+      idRecienAgregado = null;
+    }
+
+    function actualizarPantalla() {
+      calcularTotales();   // [TEMA 6]
+      renderHistorial();   // [TEMA 4] + [TEMA 5]
+    }
+
+    // =======================================================================
+    // EVENTOS
+    // =======================================================================
+
+    // Enviar formulario
+    formulario.addEventListener('submit', (evento) => {
+      evento.preventDefault();          // evita que la página se recargue
+      mensajeOk.classList.remove('visible');
+
+      if (!validarFormulario()) return; // [TEMA 7] si hay errores, no seguimos
+
+      const nuevo = {
+        id: Date.now(),
+        descripcion: inputDesc.value.trim(),
+        monto: Number(inputMonto.value),
+        tipo: tipoSeleccionado(),
+        categoria: selectCat.value,
+        fecha: new Date().toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })
+      };
+
+      movimientos.push(nuevo);
+      idRecienAgregado = nuevo.id;
+      guardarMovimientos();             // [TEMA 8]
+      actualizarPantalla();
+
+      formulario.reset();
+      // Feedback sin alert [TEMA 7]
+      mensajeOk.textContent = '✓ Movimiento agregado';
+      mensajeOk.classList.add('visible');
+      setTimeout(() => mensajeOk.classList.remove('visible'), 2500);
+      inputDesc.focus();
+    });
+
+    // Limpia el error de un campo mientras el usuario corrige [TEMA 7]
+    formulario.addEventListener('input', (evento) => {
+      const campo = evento.target.closest('.campo');
+      if (!campo) return;
+      campo.classList.remove('invalido');
+      const error = campo.querySelector('.error');
+      if (error) error.textContent = '';
+    });
+
+    // Botones de filtro [TEMA 5]
+    document.getElementById('filtros').addEventListener('click', (evento) => {
+      const boton = evento.target.closest('[data-filtro]');
+      if (!boton) return;
+      filtroActual = boton.dataset.filtro;
+      document.querySelectorAll('#filtros button').forEach(b => b.classList.remove('activo'));
+      boton.classList.add('activo');
+      renderHistorial();
+    });
+
+    // Eliminar un movimiento (delegación de eventos) con animación de salida
+    listaHistorial.addEventListener('click', (evento) => {
+      const boton = evento.target.closest('.btn-eliminar');
+      if (!boton) return;
+      const fila = boton.closest('.movimiento');
+      fila.classList.add('saliendo');
+      setTimeout(() => eliminarMovimiento(Number(boton.dataset.id)), 330);
+    });
+
+    // Borrar todo el historial (confirmación en la página, sin confirm()/alert())
+    const btnBorrarTodo = document.getElementById('btnBorrarTodo');
+    let esperandoConfirmacion = false;
+    let temporizador;
+    function restaurarBotonBorrar() {
+      esperandoConfirmacion = false;
+      btnBorrarTodo.textContent = 'Borrar historial';
+      btnBorrarTodo.classList.remove('confirmar');
+    }
+    btnBorrarTodo.addEventListener('click', () => {
+      if (!esperandoConfirmacion) {
+        esperandoConfirmacion = true;
+        btnBorrarTodo.textContent = '¿Seguro? Clic de nuevo';
+        btnBorrarTodo.classList.add('confirmar');
+        temporizador = setTimeout(restaurarBotonBorrar, 3000);
+        return;
+      }
+      clearTimeout(temporizador);
+      movimientos = [];
+      localStorage.removeItem(CLAVE_STORAGE);   // [TEMA 8]
+      restaurarBotonBorrar();
+      actualizarPantalla();
+    });
+
+    // Primera carga
+    actualizarPantalla();
+  </script>
+</body>
+</html>
